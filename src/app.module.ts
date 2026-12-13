@@ -21,7 +21,6 @@ import { QuizModule } from '@/quiz/quiz.module';
     TerminusModule,
     DatabaseModule,
     AuthModule.forRoot({ auth }),
-    AuthModule.forRoot({ auth }),
     UserModule,
     LeaderboardModule,
     QuizModule,
