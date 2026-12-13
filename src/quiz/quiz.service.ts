@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import { QuranService } from '@/quran/quran.service';
 import { QuestionService } from '@/question/question.service';
 import { verifyChallenge } from '@/common/utils/security.util';
@@ -15,7 +15,11 @@ import { USER_STAT_REPOSITORY } from '@/quiz/quiz.provider';
 import { QuestionQueryDto } from '@/quiz/dto/question-query.dto';
 import { ValidateAnswerDto } from '@/quiz/dto/validate-answer.dto';
 import { QuizSession } from '@/database/entities/quiz-session.entity';
-import { QUIZ_SESSION_REPOSITORY } from '@/quiz/quiz.provider';
+import {
+  QUIZ_SESSION_REPOSITORY,
+  USED_CHALLENGE_REPOSITORY,
+} from '@/quiz/quiz.provider';
+import { UsedChallenge } from '@/database/entities/used-challenge.entity';
 
 @Injectable()
 export class QuizService {
@@ -35,6 +39,9 @@ export class QuizService {
 
     @Inject(QUIZ_SESSION_REPOSITORY)
     private readonly quizSessionRepo: Repository<QuizSession>,
+
+    @Inject(USED_CHALLENGE_REPOSITORY)
+    private readonly usedChallengeRepo: Repository<UsedChallenge>,
   ) {}
 
   // ── GET /quiz/question ─────────────────────────────────────────────────────
@@ -157,6 +164,7 @@ export class QuizService {
     const payload = verifyChallenge(challengeToken);
     if (!payload)
       throw new ForbiddenException('Invalid or expired challenge token');
+    await this.consumeChallenge(payload.jti, payload.exp);
 
     const selectedAyahId = payload.choiceMap[choiceKey];
     const isCorrect = selectedAyahId === payload.correctId;
@@ -192,6 +200,26 @@ export class QuizService {
           }
         : undefined,
     });
+  }
+
+  // ── Private: single-use challenge ──────────────────────────────────────────
+
+  private async consumeChallenge(jti: string, exp: number) {
+    try {
+      // PK on jti: a second insert of the same token fails atomically.
+      await this.usedChallengeRepo.insert({ jti, expiresAt: new Date(exp) });
+    } catch (err: any) {
+      if (err?.code === '23505' || err?.driverError?.code === '23505')
+        throw new ForbiddenException('Challenge token already used');
+      throw err;
+    }
+
+    // ponytail: lazy 1% cleanup of expired rows; move to a cron if traffic grows.
+    if (Math.random() < 0.01) {
+      this.usedChallengeRepo
+        .delete({ expiresAt: LessThan(new Date()) })
+        .catch((e) => this.logger.warn('used_challenge cleanup failed', e));
+    }
   }
 
   // ── Private: update user stats ─────────────────────────────────────────────
