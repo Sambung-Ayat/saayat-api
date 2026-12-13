@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import { QuranService } from '@/quran/quran.service';
 import { QuestionService } from '@/question/question.service';
 import { verifyChallenge } from '@/common/utils/security.util';
@@ -15,7 +15,11 @@ import { USER_STAT_REPOSITORY } from '@/quiz/quiz.provider';
 import { QuestionQueryDto } from '@/quiz/dto/question-query.dto';
 import { ValidateAnswerDto } from '@/quiz/dto/validate-answer.dto';
 import { QuizSession } from '@/database/entities/quiz-session.entity';
-import { QUIZ_SESSION_REPOSITORY } from '@/quiz/quiz.provider';
+import {
+  QUIZ_SESSION_REPOSITORY,
+  USED_CHALLENGE_REPOSITORY,
+} from '@/quiz/quiz.provider';
+import { UsedChallenge } from '@/database/entities/used-challenge.entity';
 
 @Injectable()
 export class QuizService {
@@ -35,6 +39,9 @@ export class QuizService {
 
     @Inject(QUIZ_SESSION_REPOSITORY)
     private readonly quizSessionRepo: Repository<QuizSession>,
+
+    @Inject(USED_CHALLENGE_REPOSITORY)
+    private readonly usedChallengeRepo: Repository<UsedChallenge>,
   ) {}
 
   // ── GET /quiz/question ─────────────────────────────────────────────────────
@@ -157,6 +164,7 @@ export class QuizService {
     const payload = verifyChallenge(challengeToken);
     if (!payload)
       throw new ForbiddenException('Invalid or expired challenge token');
+    await this.consumeChallenge(payload.jti, payload.exp);
 
     const selectedAyahId = payload.choiceMap[choiceKey];
     const isCorrect = selectedAyahId === payload.correctId;
@@ -192,6 +200,33 @@ export class QuizService {
           }
         : undefined,
     });
+  }
+
+  // ── Single-use challenge ───────────────────────────────────────────────────
+
+  /**
+   * The ONE "already graded" check: every grading endpoint (/quiz/validate,
+   * later /quiz/validate-recitation) calls this once it decides a final
+   * outcome. Throws 403 if the token was already consumed. Kept separate
+   * from verifyChallenge() so an outcome like "retry" can verify without
+   * consuming.
+   */
+  async consumeChallenge(jti: string, exp: number): Promise<void> {
+    try {
+      // PK on jti: a second insert of the same token fails atomically.
+      await this.usedChallengeRepo.insert({ jti, expiresAt: new Date(exp) });
+    } catch (err: any) {
+      if (err?.code === '23505' || err?.driverError?.code === '23505')
+        throw new ForbiddenException('Challenge token already used');
+      throw err;
+    }
+
+    // ponytail: lazy 1% cleanup of expired rows; move to a cron if traffic grows.
+    if (Math.random() < 0.01) {
+      this.usedChallengeRepo
+        .delete({ expiresAt: LessThan(new Date()) })
+        .catch((e) => this.logger.warn('used_challenge cleanup failed', e));
+    }
   }
 
   // ── Private: update user stats ─────────────────────────────────────────────
@@ -238,14 +273,13 @@ export class QuizService {
     const lastActive = userStat.lastActiveAt
       ? new Date(userStat.lastActiveAt)
       : null;
-    const isSameDay = lastActive
-      ? now.toDateString() === lastActive.toDateString()
-      : false;
-    const yesterday = new Date(now);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const isYesterday = lastActive
-      ? yesterday.toDateString() === lastActive.toDateString()
-      : false;
+    // Daily streak follows the calendar day in Asia/Jakarta (UTC+7, no DST), not the server TZ.
+    const jakartaDay = (d: Date) =>
+      d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+    const lastDay = lastActive ? jakartaDay(lastActive) : null;
+    const isSameDay = lastDay === jakartaDay(now);
+    const isYesterday =
+      lastDay === jakartaDay(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
     let newCurrentStreak = userStat.currentStreak;
     let newCurrentCorrectStreak = userStat.currentCorrectStreak;

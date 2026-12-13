@@ -2,11 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { QuranService, Ayah } from '@/quran/quran.service';
 import { generateChallenge } from '@/common/utils/security.util';
 
+// No surah/ayah here: the correct option is always currentAyah + 1, so exposing them leaks the answer.
 export interface QuestionOption {
   key: string;
   text: string;
-  surah: number;
-  ayah: number;
 }
 
 export interface GeneratedQuestion {
@@ -163,7 +162,7 @@ export class QuestionService {
     const obfuscatedOptions: QuestionOption[] = options.map((opt, idx) => {
       const key = `opt_${idx + 1}`;
       choiceMap[key] = opt.id;
-      return { key, text: opt.text, surah: opt.surah, ayah: opt.ayah };
+      return { key, text: opt.text };
     });
 
     const challengeToken = generateChallenge(

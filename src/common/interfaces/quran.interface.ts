@@ -29,8 +29,6 @@ export interface Ayah {
 export interface QuestionOption {
   key: string; // Obfuscated key (e.g., 'opt_1')
   text: string;
-  surah: number;
-  ayah: number;
 }
 
 export interface Question {
