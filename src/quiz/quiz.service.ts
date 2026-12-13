@@ -202,9 +202,16 @@ export class QuizService {
     });
   }
 
-  // ── Private: single-use challenge ──────────────────────────────────────────
+  // ── Single-use challenge ───────────────────────────────────────────────────
 
-  private async consumeChallenge(jti: string, exp: number) {
+  /**
+   * The ONE "already graded" check: every grading endpoint (/quiz/validate,
+   * later /quiz/validate-recitation) calls this once it decides a final
+   * outcome. Throws 403 if the token was already consumed. Kept separate
+   * from verifyChallenge() so an outcome like "retry" can verify without
+   * consuming.
+   */
+  async consumeChallenge(jti: string, exp: number): Promise<void> {
     try {
       // PK on jti: a second insert of the same token fails atomically.
       await this.usedChallengeRepo.insert({ jti, expiresAt: new Date(exp) });

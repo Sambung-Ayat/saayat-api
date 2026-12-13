@@ -1,6 +1,9 @@
 import { ForbiddenException } from '@nestjs/common';
 import { QuizService } from './quiz.service';
-import { generateChallenge } from '@/common/utils/security.util';
+import {
+  generateChallenge,
+  verifyChallenge,
+} from '@/common/utils/security.util';
 
 // Fake used_challenge repo: insert throws a Postgres unique violation on a duplicate jti.
 function fakeUsedChallengeRepo() {
@@ -39,6 +42,25 @@ describe('QuizService.validateAnswer replay protection', () => {
     expect(first.data!.isCorrect).toBe(true);
 
     await expect(service.validateAnswer(dto, null)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('treats a choiceKey not in choiceMap as wrong', async () => {
+    const token = generateChallenge(2, 1, { opt_1: 2, opt_2: 5 });
+    const res = await service.validateAnswer(
+      { choiceKey: 'opt_9', challengeToken: token },
+      null,
+    );
+    expect(res.data!.isCorrect).toBe(false);
+  });
+
+  it('verify does not consume; consumeChallenge is the single-use gate', async () => {
+    const token = generateChallenge(2, 1, { opt_1: 2 });
+    const p = verifyChallenge(token)!;
+    expect(verifyChallenge(token)).not.toBeNull(); // verifying twice is fine
+    await service.consumeChallenge(p.jti, p.exp);
+    await expect(service.consumeChallenge(p.jti, p.exp)).rejects.toBeInstanceOf(
       ForbiddenException,
     );
   });
