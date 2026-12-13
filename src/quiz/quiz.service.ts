@@ -266,14 +266,13 @@ export class QuizService {
     const lastActive = userStat.lastActiveAt
       ? new Date(userStat.lastActiveAt)
       : null;
-    const isSameDay = lastActive
-      ? now.toDateString() === lastActive.toDateString()
-      : false;
-    const yesterday = new Date(now);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const isYesterday = lastActive
-      ? yesterday.toDateString() === lastActive.toDateString()
-      : false;
+    // Daily streak follows the calendar day in Asia/Jakarta (UTC+7, no DST), not the server TZ.
+    const jakartaDay = (d: Date) =>
+      d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+    const lastDay = lastActive ? jakartaDay(lastActive) : null;
+    const isSameDay = lastDay === jakartaDay(now);
+    const isYesterday =
+      lastDay === jakartaDay(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
     let newCurrentStreak = userStat.currentStreak;
     let newCurrentCorrectStreak = userStat.currentCorrectStreak;
